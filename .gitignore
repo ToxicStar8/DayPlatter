@@ -3,6 +3,11 @@
 .env.*
 !.env.example
 *.key
+*.token
+access.sha256
+server.pin
+*.exe
+__pycache__/
 *.pem
 data/
 imports/
