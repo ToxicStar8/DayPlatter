@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "records": [
+    {
+      "source": "wechat_pay",
+      "source_account": "wechat_demo",
+      "source_id": "WX-DEMO-001",
+      "occurred_at": "2026-06-12T12:10:42+08:00",
+      "posted_at": null,
+      "kind": "expense",
+      "status": "success",
+      "amount_fen": 3580,
+      "currency": "CNY",
+      "merchant": "示例餐厅",
+      "description": "外卖订单",
+      "channel": "wechat_pay",
+      "funding_account": "card_demo_a",
+      "shared_ref": {
+        "issuer": "demo_processor",
+        "type": "payment",
+        "id": "0000137"
+      },
+      "related_ref": null,
+      "missing_fields": ["items"]
+    },
+    {
+      "source": "credit_card",
+      "source_account": "card_demo_a",
+      "source_id": "BANK-DEMO-982",
+      "occurred_at": null,
+      "posted_at": "2026-06-13T08:00:00+08:00",
+      "kind": "expense",
+      "status": "success",
+      "amount_fen": 3580,
+      "currency": "CNY",
+      "merchant": "财付通-示例餐厅",
+      "description": "微信支付",
+      "channel": "wechat_pay",
+      "funding_account": "card_demo_a",
+      "shared_ref": {
+        "issuer": "demo_processor",
+        "type": "payment",
+        "id": "0000137"
+      },
+      "related_ref": null,
+      "missing_fields": ["occurred_at"]
+    }
+  ]
+}

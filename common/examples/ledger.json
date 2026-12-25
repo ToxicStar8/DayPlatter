@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "transactions": [
+    {
+      "bill_id": "DP-7K4M-9Q2X-6T8R",
+      "kind": "expense",
+      "status": "success",
+      "occurred_at": "2026-06-12T12:10:42+08:00",
+      "merchant": "示例餐厅",
+      "category": "餐饮",
+      "amount_fen": 3580,
+      "currency": "CNY",
+      "channel": "wechat_pay",
+      "funding_account": "card_demo_a",
+      "missing_fields": [],
+      "shared_ref": {
+        "issuer": "demo_processor",
+        "type": "payment",
+        "id": "0000137"
+      },
+      "sources": [
+        {
+          "source": "wechat_pay",
+          "source_account": "wechat_demo",
+          "source_id": "WX-DEMO-001",
+          "merchant": "示例餐厅",
+          "occurred_at": "2026-06-12T12:10:42+08:00",
+          "posted_at": null
+        },
+        {
+          "source": "credit_card",
+          "source_account": "card_demo_a",
+          "source_id": "BANK-DEMO-982",
+          "merchant": "财付通-示例餐厅",
+          "occurred_at": null,
+          "posted_at": "2026-06-13T08:00:00+08:00"
+        }
+      ]
+    }
+  ],
+  "food_orders": [
+    {
+      "order_id": "FOOD-DEMO-001",
+      "bill_id": "DP-7K4M-9Q2X-6T8R",
+      "restaurant": "示例餐厅",
+      "items": [
+        { "name": "牛肉饭", "quantity": 1 },
+        { "name": "柠檬茶", "quantity": 1 }
+      ]
+    }
+  ],
+  "pending_review": [],
+  "review_decisions": []
+}
