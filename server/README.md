@@ -65,6 +65,12 @@ python client.py upload revised.enc --version <上次读取的版本去掉双引
 
 在全新私有目录里用新版程序离线初始化账号。在原服务目录里新建暂存子目录，放入新版程序、刚生成的 `identity.sqlite3` 和 [upgrade-0.1.ps1](deployment/upgrade-0.1.ps1)。脚本仅适用于原有 Windows 公网服务。在管理员 PowerShell 执行脚本将停止服务，备份旧程序和账本到 `backup-0.1`，核对账本后安装新版并启动。原 `snapshot.sqlite3` 沿用，新版忽略 `access.sha256`，旧的通用令牌不再有效。回退到旧程序时需留意旧令牌会重新生效。
 
+## 网页托管与 0.2 升级
+
+按[网页构建步骤](../browser/README.md#构建和验证)生成静态文件。程序启动时加载同目录的 `web/index.html` 和 `web/assets` 内指定类型的资源，按明确的 URL 提供服务。不要把运行目录作为网站目录。没有 `web` 目录时仍可单独运行 API。
+
+从 0.2 的 Windows 公网服务升级时，在服务目录内创建新的临时子目录，放入新程序、[升级脚本](deployment/upgrade-0.2.ps1) 和包含构建产物的 `web` 文件夹。在管理员 PowerShell 中运行脚本。脚本会核验并备份旧程序，安装网页，再重启服务，沿用现有数据库和 TLS 证书。验证上线后，仅保留当前版本的发布压缩包，回退文件单独保存。
+
 ## 维护
 
 | 程序旁的文件 | 用途 |

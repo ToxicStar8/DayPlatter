@@ -45,7 +45,7 @@ impl App {
     }
 }
 
-pub fn router(database: Connection) -> Router {
+pub fn router(database: Connection, pages: Router) -> Router {
     auth::routes()
         .route("/api/data", get(handle).put(handle))
         .with_state(Arc::new(App {
@@ -53,14 +53,16 @@ pub fn router(database: Connection) -> Router {
             database: Mutex::new(database),
             transfers: Semaphore::new(4),
         }))
-        .layer(middleware::from_fn(no_cache))
+        .merge(pages)
+        .layer(middleware::from_fn(response_headers))
 }
 
-async fn no_cache(request: Request, next: Next) -> Response {
+async fn response_headers(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
     response
         .headers_mut()
-        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        .entry(CACHE_CONTROL)
+        .or_insert(HeaderValue::from_static("no-store"));
     response
         .headers_mut()
         .insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));

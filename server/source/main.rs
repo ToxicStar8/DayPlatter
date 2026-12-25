@@ -1,6 +1,7 @@
 mod api;
 mod auth;
 mod storage;
+mod web;
 #[cfg(windows)]
 mod windows;
 
@@ -116,7 +117,7 @@ fn run(
         let data = root.join("data");
         fs::create_dir_all(&data)?;
         let database = storage::open(&data)?;
-        let app = api::router(database);
+        let app = api::router(database, web::routes(&root.join("web"))?);
         let actual_port = listener.local_addr()?.port();
         let handle = axum_server::Handle::new();
         let stop = handle.clone();
