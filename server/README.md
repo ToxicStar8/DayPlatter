@@ -1,8 +1,8 @@
 # DayPlatter 存储服务
 
-Rust、Axum 和 SQLite 实现的单用户服务。[接口约定](../common/README.md#上传和下载)只有一条路径 `/api/data`。每个实例保存一份快照，服务器按字节原样读写，版本检查与替换在一条 SQL 语句中完成。没有账单解析、历史版本或模型调用。
+Rust、Axum 和 SQLite 实现的单账号服务。用户通过[用户名和密码登录](../common/README.md#账号与工具密钥)，工具使用独立授权的密钥。每个实例保存一份[加密快照](../common/README.md#上传和下载)，版本检查与替换在一条 SQL 语句内完成。服务端不解析账单、不保留历史版本，也不调用模型。
 
-**上传前先在设备上加密。** HTTPS 保护传输，无法替代设备端加密。随附的检查工具按原样上传文件，测试请用虚构数据。请妥善保管访问令牌和单独的解密密钥。
+**上传前先在设备上加密。** HTTPS 保护传输，无法替代设备端加密。随附的检查工具按原样上传文件，测试请用虚构数据。请妥善保管每台设备的会话、工具密钥和单独的解密密钥。
 
 ## 构建和测试
 
@@ -15,29 +15,55 @@ $exe = (Resolve-Path 'target/x86_64-pc-windows-msvc/release/dayplatter-server.ex
 python tests/sync.py $exe
 ```
 
-测试脚本使用临时目录和虚构数据，覆盖身份验证、大小限制、读写、并发冲突、HTTPS 和重启恢复。测试期间会在随机端口短暂启动 HTTPS 监听。其他平台可用 `cargo build --locked --release` 构建控制台程序。
+测试脚本使用临时目录和虚构数据，覆盖单账号初始化、密码修改、会话过期、工具权限与撤销、大小限制、读写、并发冲突、HTTPS 和重启恢复。测试期间会在随机端口短暂启动 HTTPS 监听。其他平台可用 `cargo build --locked --release` 构建控制台程序。
 
-## 本机运行
+## 首次初始化
 
-1. 将 [client.py](deployment/client.py) 复制到本机私有目录，在该目录执行 `python client.py generate`，会生成访问令牌 `access.token` 和校验值 `access.sha256`。只向服务器复制校验值。
-2. 把程序和 `access.sha256` 放在独立的运行目录，运行 `./dayplatter-server.exe --console`。默认监听 `127.0.0.1:17846`，仅限本机 HTTP。可在命令末尾指定其他端口。
-3. 构造[带认证的请求](../common/README.md#请求约定)。首次 GET 返回 404。通过受信任的 HTTPS 反向代理提供网页访问时，可继续使用这个本机模式。
+在独立的私有目录中放入程序。运行以下命令并在隐藏输入提示中设置密码。示例用户名为 `owner`，实际部署可以自定。
+
+```powershell
+python deployment/client.py provision $exe owner
+```
+
+这里的 `$exe` 应指向要运行的程序副本。程序会在自身目录下创建 `data/identity.sqlite3`。初始化只允许执行一次，账号库缺失时服务拒绝启动。密码由 Argon2id 加盐哈希保存，会话和工具密钥只保存随机凭据的 SHA-256 摘要。
+
+- 本机可用 `./dayplatter-server.exe --console`，默认监听 `127.0.0.1:17846`，仅限本机 HTTP。登录及读写格式见[请求约定](../common/README.md#账号与工具密钥)。
+- 通过 HTTPS 反向代理提供同源网页时，可继续使用本机模式。不要把明文 HTTP 直接暴露到公网。
 
 ## Windows 公网部署
 
-1. 用管理员账户新建一个独立的 NTFS 文件夹，只保留系统和管理员完全控制权限。不要放进网站目录。将程序、`access.sha256` 和 [install.ps1](deployment/install.ps1) 放在这里。检查部署包来源和哈希。
-2. 在此目录用管理员 PowerShell 运行 `./install.ps1 -PublicIp <服务器公网IPv4>`。脚本创建自签名证书，输出证书 SHA-256 指纹，注册开机自启的 `DayPlatter` 服务。独立虚拟账户只能读取程序和密钥，写权限限于 `data` 子目录。安装脚本用于首次部署，已有服务请按下方步骤更新。
-3. 公网模式使用 `--service --public`，仅提供 HTTPS，监听所有 IPv4 网卡的 TCP 17846。证书加载失败时停止启动。脚本不更改防火墙，按需限制来源地址并放行该端口。
-4. 在本机 `client.py` 旁新建纯文本 `server.pin`，首行写入公网 IPv4 和从可信管理控制台获取的证书指纹，以一个空格分隔。检查工具先核对整张证书的指纹，再发出请求。浏览器默认不信任自签名证书。正式网页上线时可换用受信任证书和同源代理。
+1. 在服务器新建私有 NTFS 目录，只保留系统和管理员完全控制权限。放入程序、[install.ps1](deployment/install.ps1) 和初始的 `data/identity.sqlite3`。不要将目录设为网站根目录。
+2. 在此目录用管理员 PowerShell 运行 `./install.ps1 -PublicIp <服务器公网IPv4>`。脚本创建自签名证书，输出 SHA-256 指纹，注册开机自启的 `DayPlatter` 服务。独立虚拟账户在运行目录中只有 `data` 子目录可写。
+3. 公网模式使用 `--service --public`，仅提供 HTTPS，监听所有 IPv4 网卡的 TCP 17846。证书加载失败时停止启动。脚本不更改防火墙，按需限制来源并放行该端口。
+4. 在个人电脑的私有目录中放入 [client.py](deployment/client.py) 和 [Account.cmd](deployment/Account.cmd)。同目录新建纯文本 `server.pin`，首行写入公网 IPv4 和从可信管理控制台获取的证书指纹，以一个空格分隔。工具先核对整张证书的指纹，再发请求。正式上线网页时应换用受信任证书。
+
+## 登录与工具授权
+
+Windows 双击 `Account.cmd` 即可登录、改密、创建和撤销工具密钥。也可以在本机客户端目录中运行以下命令。需要 Python 3.10 或更高版本。
 
 ```powershell
+python client.py login
 python client.py status
+python client.py create-key example-reader
+python client.py keys
+python client.py status --key-file mcp-2.token
+python client.py revoke 2
+python client.py logout
+```
+
+用实际返回的编号替换示例中的 `2`。客户端把会话保存在 `owner.session`，每把工具密钥保存在对应的 `mcp-编号.token`。这些本地文件含有凭据原文，不能放入 Git 或分享。创建密钥时加 `--write` 才允许写入。普通退出只注销当前会话，改密会同时撤销所有会话和工具密钥。
+
+```powershell
 python client.py upload snapshot.enc --create
 python client.py download downloaded.enc
 python client.py upload revised.enc --version <上次读取的版本去掉双引号>
 ```
 
-发生 412 时，先下载最新快照并在本地合并。检查工具不会覆盖同名下载文件。
+发生 412 时，先下载最新快照并在本地合并。客户端不会覆盖同名下载文件。
+
+## 从 0.1 升级
+
+在全新私有目录里用新版程序离线初始化账号。在原服务目录里新建暂存子目录，放入新版程序、刚生成的 `identity.sqlite3` 和 [upgrade-0.1.ps1](deployment/upgrade-0.1.ps1)。脚本仅适用于原有 Windows 公网服务。在管理员 PowerShell 执行脚本将停止服务，备份旧程序和账本到 `backup-0.1`，核对账本后安装新版并启动。原 `snapshot.sqlite3` 沿用，新版忽略 `access.sha256`，旧的通用令牌不再有效。回退到旧程序时需留意旧令牌会重新生效。
 
 ## 维护
 
@@ -45,9 +71,9 @@ python client.py upload revised.enc --version <上次读取的版本去掉双引
 | --- | --- |
 | `data/snapshot.sqlite3` | 最新一份快照和版本，首次成功写入前表为空 |
 | `data/service.log` | Windows 服务启动、停止及启动错误信息，不记录请求内容 |
-| `access.sha256` | 访问令牌的 SHA-256 校验值 |
+| `data/identity.sqlite3` | 唯一账号的密码哈希、会话及工具授权记录 |
 | `server.pem`、`server.key` | HTTPS 证书和私钥，私钥只保存在服务端 |
 
 - 用 `Get-Service DayPlatter` 查看状态。备份和更新前执行 `Stop-Service DayPlatter`，备份完整运行目录到受保护位置。升级只替换可执行文件，再执行 `Start-Service DayPlatter` 和客户端检查。
-- 轮换令牌时，在另一私有目录重新生成，替换服务器校验值并重启服务。更换证书后，须通过可信渠道核对新指纹并更新本机配置。
+- 更换证书后须通过可信渠道核对新指纹并更新本机配置。恢复旧账号库会还原当时的密码和授权记录，恢复后请改密。
 - 停用后如需注销，先停止服务，再执行 `sc.exe delete DayPlatter`，同步撤销对应的端口规则。注销服务不会删除数据目录。

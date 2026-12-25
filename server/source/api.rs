@@ -1,3 +1,4 @@
+use crate::auth::{self, Credential};
 use crate::storage::{self, Condition};
 use axum::{
     Router,
@@ -8,29 +9,47 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use ring::digest::{SHA256, digest};
+
 use rusqlite::Connection;
 use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use subtle::ConstantTimeEq;
+
 use tokio::sync::Semaphore;
 
 const LIMIT: usize = 16 * 1024 * 1024;
 const BINARY: &str = "application/octet-stream";
 
-struct App {
-    verifier: [u8; 32],
+pub struct App {
+    pub attempts: auth::Attempts,
     database: Mutex<Connection>,
     transfers: Semaphore,
 }
 
-pub fn router(verifier: [u8; 32], database: Connection) -> Router {
-    Router::new()
+impl App {
+    pub async fn query<T: Send + 'static>(
+        self: &Arc<Self>,
+        f: impl FnOnce(&mut Connection) -> Result<T, Status> + Send + 'static,
+    ) -> Result<T, Status> {
+        let app = self.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut db = app
+                .database
+                .lock()
+                .map_err(|_| Status::INTERNAL_SERVER_ERROR)?;
+            f(&mut db)
+        })
+        .await
+        .map_err(|_| Status::INTERNAL_SERVER_ERROR)?
+    }
+}
+
+pub fn router(database: Connection) -> Router {
+    auth::routes()
         .route("/api/data", get(handle).put(handle))
         .with_state(Arc::new(App {
-            verifier,
+            attempts: auth::Attempts::new(),
             database: Mutex::new(database),
             transfers: Semaphore::new(4),
         }))
@@ -45,10 +64,15 @@ async fn no_cache(request: Request, next: Next) -> Response {
     response
         .headers_mut()
         .insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    if response.status() == Status::UNAUTHORIZED {
+        response
+            .headers_mut()
+            .insert(WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+    }
     response
 }
 
-fn single(headers: &HeaderMap, key: HeaderName) -> Result<Option<&str>, Status> {
+pub fn single(headers: &HeaderMap, key: HeaderName) -> Result<Option<&str>, Status> {
     let mut values = headers.get_all(key).iter();
     let first = values.next();
     if values.next().is_some() {
@@ -108,47 +132,32 @@ async fn upload(headers: &HeaderMap, body: Body) -> Result<(Condition, axum::bod
 
 async fn handle(State(app): State<Arc<App>>, request: Request) -> Result<Response, Status> {
     let (parts, body) = request.into_parts();
-    let authorized = single(&parts.headers, AUTHORIZATION)?
-        .and_then(|value| value.split_once(' '))
-        .is_some_and(|(scheme, token)| {
-            scheme.eq_ignore_ascii_case("Bearer")
-                && token.len() == 64
-                && bool::from(
-                    digest(&SHA256, token.as_bytes())
-                        .as_ref()
-                        .ct_eq(&app.verifier),
-                )
-        });
-    if !authorized {
-        return Ok((Status::UNAUTHORIZED, [(WWW_AUTHENTICATE, "Bearer")]).into_response());
-    }
+    let credential = Credential::parse(&parts.headers)?;
     let _permit = app
         .transfers
         .try_acquire()
         .map_err(|_| Status::TOO_MANY_REQUESTS)?;
     let update = if parts.method == Method::PUT {
+        let auth = credential.clone();
+        app.query(move |db| auth.check(db, false, true)).await?;
         Some(upload(&parts.headers, body).await?)
     } else {
         None
     };
 
-    let state = app.clone();
-    tokio::task::spawn_blocking(move || {
-        let db = state
-            .database
-            .lock()
-            .map_err(|_| Status::INTERNAL_SERVER_ERROR)?;
+    app.query(move |db| {
+        credential.check(db, false, update.is_some())?;
         if let Some((condition, bytes)) = update {
             let status = match condition {
                 Condition::Create => Status::CREATED,
                 Condition::Replace(_) => Status::NO_CONTENT,
             };
-            let tag = storage::write(&db, condition, &bytes)
+            let tag = storage::write(db, condition, &bytes)
                 .map_err(|_| Status::INTERNAL_SERVER_ERROR)?
                 .ok_or(Status::PRECONDITION_FAILED)?;
             Ok((status, [(ETAG, format!("\"{tag}\""))]).into_response())
         } else {
-            let (tag, bytes) = storage::read(&db)
+            let (tag, bytes) = storage::read(db)
                 .map_err(|_| Status::INTERNAL_SERVER_ERROR)?
                 .ok_or(Status::NOT_FOUND)?;
             Ok((
@@ -160,5 +169,4 @@ async fn handle(State(app): State<Arc<App>>, request: Request) -> Result<Respons
         }
     })
     .await
-    .map_err(|_| Status::INTERNAL_SERVER_ERROR)?
 }

@@ -5,9 +5,8 @@ $root = $PSScriptRoot
 $exe = Join-Path $root 'dayplatter-server.exe'
 $data = Join-Path $root 'data'
 if (Get-Service -Name DayPlatter -ErrorAction SilentlyContinue) { throw 'DayPlatter already installed' }
-if (Test-Path $data) { throw 'Data directory exists. Do not reinstall over existing data.' }
-if ((Get-Content -Raw (Join-Path $root 'access.sha256')).Trim() -notmatch '^[a-fA-F0-9]{64}$') {
-    throw 'Missing or invalid access verifier'
+if (!(Test-Path (Join-Path $data 'identity.sqlite3') -PathType Leaf)) {
+    throw 'Initialize the owner account before installing the service'
 }
 if (Get-NetTCPConnection -LocalPort 17846 -State Listen -ErrorAction SilentlyContinue) {
     throw 'Port 17846 is busy'
@@ -20,7 +19,6 @@ function Invoke-Checked([string]$Program, [string[]]$Arguments) {
 
 # No private key or token is shipped with the executable.
 Invoke-Checked $exe @('--init-tls', $PublicIp.ToString())
-New-Item -ItemType Directory -Path $data | Out-Null
 New-Service -Name DayPlatter -DisplayName 'DayPlatter' -StartupType Manual -BinaryPathName ('"' + $exe + '" --service --public') | Out-Null
 Invoke-Checked 'sc.exe' @('config','DayPlatter','obj=','NT SERVICE\DayPlatter')
 Invoke-Checked 'icacls.exe' @($root,'/grant:r','NT SERVICE\DayPlatter:(OI)(CI)(RX)')

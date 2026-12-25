@@ -4,6 +4,9 @@
 !.env.example
 *.key
 *.token
+initial-password.txt
+*.secret
+*.session
 access.sha256
 server.pin
 *.exe

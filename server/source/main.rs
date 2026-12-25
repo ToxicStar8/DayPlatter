@@ -1,4 +1,5 @@
 mod api;
+mod auth;
 mod storage;
 #[cfg(windows)]
 mod windows;
@@ -58,6 +59,7 @@ fn initialize_tls(ip: Ipv4Addr) -> Result<()> {
 fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
+        Some("--init-account") if args.len() == 2 => auth::initialize(&directory()?.join("data"), &args[1]),
         Some("--init-tls") if args.len() == 2 => initialize_tls(args[1].parse()?),
         #[cfg(windows)]
         Some("--service") if args.len() == 1 || (args.len() == 2 && args[1] == "--public") => {
@@ -86,23 +88,10 @@ fn main() -> Result<()> {
             )
         }
         _ => Err(
-            "usage: --init-tls IPv4 | --console [--public] [port] | --service [--public] (Windows)"
+            "usage: --init-account username | --init-tls IPv4 | --console [--public] [port] | --service [--public] (Windows)"
                 .into(),
         ),
     }
-}
-
-fn verifier(root: &Path) -> Result<[u8; 32]> {
-    let raw = fs::read_to_string(root.join("access.sha256"))?;
-    let hex = raw.trim();
-    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("invalid access.sha256".into());
-    }
-    let mut bytes = [0; 32];
-    for (byte, offset) in bytes.iter_mut().zip((0..64).step_by(2)) {
-        *byte = u8::from_str_radix(&hex[offset..offset + 2], 16)?;
-    }
-    Ok(bytes)
 }
 
 fn run(
@@ -112,7 +101,6 @@ fn run(
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> Result<()> {
     let root = directory()?;
-    let verifier = verifier(&root)?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .enable_all()
@@ -127,8 +115,8 @@ fn run(
         listener.set_nonblocking(true)?;
         let data = root.join("data");
         fs::create_dir_all(&data)?;
-        let database = storage::open(&data.join("snapshot.sqlite3"))?;
-        let app = api::router(verifier, database);
+        let database = storage::open(&data)?;
+        let app = api::router(database);
         let actual_port = listener.local_addr()?.port();
         let handle = axum_server::Handle::new();
         let stop = handle.clone();
@@ -146,11 +134,15 @@ fn run(
             .await?;
             let server = axum_server::from_tcp_rustls(listener, tls)?.handle(handle);
             ready(actual_port)?;
-            server.serve(app.into_make_service()).await?;
+            server
+                .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>())
+                .await?;
         } else {
             let server = axum_server::from_tcp(listener)?.handle(handle);
             ready(actual_port)?;
-            server.serve(app.into_make_service()).await?;
+            server
+                .serve(app.into_make_service_with_connect_info::<std::net::SocketAddr>())
+                .await?;
         }
         Ok(())
     })
